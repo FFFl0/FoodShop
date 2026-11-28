@@ -82,7 +82,11 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// All variants (brands) of a product in a store.
+  Future<List<StorePrice>> variants(Shop shop, Product p) => db.variants(shop, city, p.id);
+
   Future<void> setManualPrice(Shop shop, Product p, double price, int packGrams) async {
+    final cur = prices[shop]?[p.id];
     await db.upsertPrice(
       StorePrice(
         productId: p.id,
@@ -91,7 +95,9 @@ class AppState extends ChangeNotifier {
         price: price,
         packGrams: packGrams,
         source: PriceSource.manual,
-        title: prices[shop]?[p.id]?.title ?? p.name,
+        title: cur?.title ?? p.name,
+        brand: cur?.brand,
+        imageUrl: cur?.imageUrl,
         updatedAt: DateTime.now(),
       ),
       keepManual: false,

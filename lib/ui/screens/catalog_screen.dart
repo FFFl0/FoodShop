@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -7,6 +6,8 @@ import '../../data/catalog.dart';
 import '../../models/product.dart';
 import '../../models/store.dart';
 import '../format.dart';
+import '../widgets/product_image.dart';
+import 'product_detail_screen.dart';
 
 class CatalogScreen extends StatefulWidget {
   const CatalogScreen({super.key});
@@ -144,13 +145,15 @@ class _PriceTile extends StatelessWidget {
       PriceSource.seed => Colors.grey,
     };
     return ListTile(
+      leading: ProductImage(productId: product.id, url: price.imageUrl),
       title: Text(product.name),
       subtitle: Text([
+        if (price.brand != null) 'бренд: ${price.brand}',
         if (price.title != null && price.title != product.name) price.title!,
         '${grams(price.packGrams)} · ${rub(price.pricePerKg)}/кг',
         if (price.updatedAt != null) 'обновлено ${dateShort(price.updatedAt)}',
       ].join('\n')),
-      isThreeLine: price.title != null && price.title != product.name,
+      isThreeLine: true,
       trailing: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -167,80 +170,8 @@ class _PriceTile extends StatelessWidget {
           ),
         ],
       ),
-      onTap: () => showDialog<void>(
-        context: context,
-        builder: (_) => _EditPriceDialog(shop: shop, product: product, price: price),
-      ),
-    );
-  }
-}
-
-class _EditPriceDialog extends StatefulWidget {
-  const _EditPriceDialog({required this.shop, required this.product, required this.price});
-  final Shop shop;
-  final Product product;
-  final StorePrice price;
-
-  @override
-  State<_EditPriceDialog> createState() => _EditPriceDialogState();
-}
-
-class _EditPriceDialogState extends State<_EditPriceDialog> {
-  late final _price = TextEditingController(text: widget.price.price.toStringAsFixed(2));
-  late final _grams = TextEditingController(text: '${widget.price.packGrams}');
-
-  @override
-  void dispose() {
-    _price.dispose();
-    _grams.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final app = context.read<AppState>();
-    return AlertDialog(
-      title: Text('${widget.product.name} · ${widget.shop.title}'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _price,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: 'Цена', suffixText: '₽'),
-          ),
-          TextField(
-            controller: _grams,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: const InputDecoration(labelText: 'Размер упаковки', suffixText: 'г / мл'),
-          ),
-          const SizedBox(height: 8),
-          const Text('Цена, введённая вручную, не перезаписывается при обновлении с сайта.',
-              style: TextStyle(fontSize: 12)),
-        ],
-      ),
-      actions: [
-        if (widget.price.source != PriceSource.seed)
-          TextButton(
-            onPressed: () {
-              app.resetPrice(widget.shop, widget.product);
-              Navigator.pop(context);
-            },
-            child: const Text('Сбросить'),
-          ),
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена')),
-        FilledButton(
-          onPressed: () {
-            final p = double.tryParse(_price.text.replaceAll(',', '.'));
-            final g = int.tryParse(_grams.text);
-            if (p == null || p <= 0 || g == null || g <= 0) return;
-            app.setManualPrice(widget.shop, widget.product, p, g);
-            Navigator.pop(context);
-          },
-          child: const Text('Сохранить'),
-        ),
-      ],
+      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => ProductDetailScreen(shop: shop, product: product))),
     );
   }
 }

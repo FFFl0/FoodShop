@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:html/parser.dart' as html;
 import 'package:http/http.dart' as http;
 
+import '../data/brands.dart';
 import '../models/product.dart';
 import '../models/store.dart';
 
@@ -13,7 +14,16 @@ class ScrapedItem {
   final double price;
   final int? packGrams;
   final String? url;
-  const ScrapedItem({required this.title, required this.price, this.packGrams, this.url});
+  final String? brand;
+  final String? imageUrl;
+  const ScrapedItem({
+    required this.title,
+    required this.price,
+    this.packGrams,
+    this.url,
+    this.brand,
+    this.imageUrl,
+  });
 
   @override
   String toString() => '$title — $price ₽ (${packGrams ?? '?'} г)';
@@ -103,6 +113,11 @@ const _priceKeys = [
 const _priceContainers = ['prices', 'priceTag', 'price', 'offers', 'offer', 'pricing'];
 const _urlKeys = ['url', 'link', 'href', 'slug'];
 const _weightKeys = ['weight', 'netWeight', 'volume', 'packing', 'unitValue', 'quantity'];
+const _brandKeys = ['brand', 'brandName', 'brand_name', 'trademark', 'tm', 'manufacturer', 'producer'];
+const _imageKeys = [
+  'image', 'imageUrl', 'image_url', 'img', 'picture', 'photo', 'photos', 'images',
+  'gallery', 'image_links', 'imageLinks', 'mainImage', 'main_image', 'thumbnail', 'preview',
+];
 
 /// Finds all "products" in arbitrary JSON.
 /// [priceDivisor] — 100 if the site sends prices in kopecks.
@@ -181,6 +196,25 @@ ScrapedItem? _itemFromMap(Map node, double divisor, String? baseUrl) {
   }
   grams ??= parsePackGrams(title);
 
+  String? brand;
+  for (final k in _brandKeys) {
+    final v = node[k];
+    if (v is String && v.trim().isNotEmpty) {
+      brand = v.trim();
+    } else if (v is Map) {
+      final n = v['name'] ?? v['title'];
+      if (n is String && n.trim().isNotEmpty) brand = n.trim();
+    }
+    if (brand != null) break;
+  }
+  brand ??= brandFromTitle(title);
+
+  String? image;
+  for (final k in _imageKeys) {
+    image = _findImageUrl(node[k], baseUrl);
+    if (image != null) break;
+  }
+
   String? url;
   for (final k in _urlKeys) {
     final v = node[k];
@@ -189,7 +223,59 @@ ScrapedItem? _itemFromMap(Map node, double divisor, String? baseUrl) {
       break;
     }
   }
-  return ScrapedItem(title: title, price: price, packGrams: grams, url: url);
+  return ScrapedItem(
+      title: title, price: price, packGrams: grams, url: url, brand: brand, imageUrl: image);
+}
+
+/// First image URL in a value of any shape: a string, a list of
+/// photos, a map of sizes ({"small": [...], "big": [...]}), or a
+/// URL template with %s (Perekrestok: cropUrlTemplate).
+String? _findImageUrl(dynamic v, String? baseUrl, [int depth = 0]) {
+  if (v == null || depth > 4) return null;
+  if (v is String) {
+    var s = v.trim();
+    if (s.isEmpty) return null;
+    s = s.replaceAll('%s', '400x400-fit');
+    if (s.startsWith('//')) return 'https:$s';
+    if (s.startsWith('http')) return s;
+    if (s.startsWith('/') && baseUrl != null && RegExp(r'\.(jpe?g|png|webp)', caseSensitive: false).hasMatch(s)) {
+      return '$baseUrl$s';
+    }
+    return null;
+  }
+  if (v is List) {
+    for (final e in v) {
+      final r = _findImageUrl(e, baseUrl, depth + 1);
+      if (r != null) return r;
+    }
+    return null;
+  }
+  if (v is Map) {
+    // Prefer medium sizes: big ones are heavy, small ones are blurry.
+    for (final k in ['cropUrlTemplate', 'normal', 'medium', 'url', 'src', 'big', 'large', 'small', 'original']) {
+      final r = _findImageUrl(v[k], baseUrl, depth + 1);
+      if (r != null) return r;
+    }
+    for (final e in v.values) {
+      final r = _findImageUrl(e, baseUrl, depth + 1);
+      if (r != null) return r;
+    }
+  }
+  return null;
+}
+
+/// Brand from the product name: «Простоквашино», "Макфа" or a known brand.
+String? brandFromTitle(String title) {
+  final q = RegExp(r'[«"“]([^»"”]{2,40})[»"”]').firstMatch(title);
+  if (q != null) return q.group(1)!.trim();
+  final t = _norm(title);
+  for (final b in kKnownBrands) {
+    if (t.contains(_norm(b))) return b;
+  }
+  for (final s in Shop.values) {
+    if (t.contains(_norm(s.ownLabel))) return s.ownLabel;
+  }
+  return null;
 }
 
 double? _toDouble(dynamic v) {
@@ -286,10 +372,11 @@ bool matchesProduct(Product p, String title) {
   return p.mustContain.any((group) => group.every((w) => t.contains(_norm(w))));
 }
 
-/// Picks the best match for [p] from the search results: matches the
-/// name, has a sensible package size and plausible price; the cheapest per
-/// kilogram wins.
-StorePrice? pickBest(Product p, List<ScrapedItem> items, Shop shop, City city) {
+/// All suitable variants of [p] from the search results: matches the name,
+/// has a sensible package size and plausible price. Sorted by price per kg,
+/// duplicates (same name) removed.
+List<StorePrice> matchingVariants(Product p, List<ScrapedItem> items, Shop shop, City city,
+    {int limit = 20}) {
   final loose = {
     ProductCategory.vegetables,
     ProductCategory.fruits,
@@ -297,31 +384,42 @@ StorePrice? pickBest(Product p, List<ScrapedItem> items, Shop shop, City city) {
     ProductCategory.fish,
   }.contains(p.category);
   final seedPerKg = p.basePrice / p.packGrams * 1000 * city.priceIndex;
+  final now = DateTime.now();
 
-  StorePrice? best;
+  final byTitle = <String, StorePrice>{};
   for (final it in items) {
     if (!matchesProduct(p, it.title)) continue;
     // Loose goods are often sold by weight, at a price per kg.
-    final grams = it.packGrams ?? (loose ? 1000 : null);
+    final grams = it.packGrams ?? parsePackGrams(it.title) ?? (loose ? 1000 : null);
     if (grams == null) continue;
     if (grams < p.packGrams * 0.25 || grams > p.packGrams * 3.5) continue;
     final perKg = it.price / grams * 1000;
     if (perKg < seedPerKg * 0.3 || perKg > seedPerKg * 4) continue;
-    if (best == null || perKg < best.pricePerKg) {
-      best = StorePrice(
-        productId: p.id,
-        store: shop.name,
-        city: city.id,
-        price: it.price,
-        packGrams: grams,
-        title: it.title,
-        url: it.url,
-        source: PriceSource.scraped,
-        updatedAt: DateTime.now(),
-      );
-    }
+    final v = StorePrice(
+      productId: p.id,
+      store: shop.name,
+      city: city.id,
+      price: it.price,
+      packGrams: grams,
+      title: it.title,
+      brand: it.brand,
+      imageUrl: it.imageUrl,
+      url: it.url,
+      source: PriceSource.scraped,
+      updatedAt: now,
+    );
+    final key = _norm(it.title);
+    final prev = byTitle[key];
+    if (prev == null || v.price < prev.price) byTitle[key] = v;
   }
-  return best;
+  final out = byTitle.values.toList()..sort((a, b) => a.pricePerKg.compareTo(b.pricePerKg));
+  return out.take(limit).toList();
+}
+
+/// Best match for the cart — the cheapest per kilogram.
+StorePrice? pickBest(Product p, List<ScrapedItem> items, Shop shop, City city) {
+  final v = matchingVariants(p, items, shop, city, limit: 1);
+  return v.isEmpty ? null : v.first;
 }
 
 /// Finds the first value of [key] anywhere in the JSON.

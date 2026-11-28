@@ -8,6 +8,8 @@ import '../../models/plan.dart';
 import '../../models/product.dart';
 import '../../models/recipe.dart';
 import '../format.dart';
+import '../widgets/product_image.dart';
+import 'product_detail_screen.dart';
 
 class ResultScreen extends StatefulWidget {
   const ResultScreen({super.key});
@@ -135,10 +137,18 @@ class _CartTab extends StatelessWidget {
               child: Text(cat.title, style: theme.textTheme.titleSmall),
             ),
             for (final c in r.cart.where((c) => c.product.category == cat))
-              CheckboxListTile(
-                value: bought.contains(c.product.id),
-                onChanged: (_) => onToggle(c.product.id),
-                controlAffinity: ListTileControlAffinity.leading,
+              ListTile(
+                contentPadding: const EdgeInsets.only(left: 4, right: 16),
+                leading: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Checkbox(
+                      value: bought.contains(c.product.id),
+                      onChanged: (_) => onToggle(c.product.id),
+                    ),
+                    ProductImage(productId: c.product.id, url: c.price.imageUrl),
+                  ],
+                ),
                 title: Text(
                   c.product.name,
                   style: bought.contains(c.product.id)
@@ -146,14 +156,17 @@ class _CartTab extends StatelessWidget {
                       : null,
                 ),
                 subtitle: Text([
+                  if (c.price.brand != null) c.price.brand!,
                   '${c.packs} × ${grams(c.price.packGrams)} по ${rub(c.price.price, kopecks: true)}',
                   if (c.extra) 'любимый продукт — «для себя»'
                   else 'нужно ${grams(c.neededGrams)}',
-                  if (c.price.title != null && c.price.title != c.product.name) c.price.title!,
                   'цена: ${c.price.source.title}',
                 ].join('\n')),
                 isThreeLine: true,
-                secondary: Text(rub(c.total), style: theme.textTheme.titleMedium),
+                trailing: Text(rub(c.total), style: theme.textTheme.titleMedium),
+                // Product card with the brand list in this store.
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => ProductDetailScreen(shop: r.shop, product: c.product))),
               ),
           ],
       ],

@@ -29,8 +29,16 @@ class PriceDb {
     final dir = await getDatabasesPath();
     final db = await openDatabase(
       p.join(dir, 'foodshop.db'),
-      version: 1,
+      version: 2,
+      onUpgrade: (db, from, to) async {
+        if (from < 2) {
+          await db.execute('ALTER TABLE prices ADD COLUMN brand TEXT');
+          await db.execute('ALTER TABLE prices ADD COLUMN image_url TEXT');
+          await db.execute(_variantsDdl);
+        }
+      },
       onCreate: (db, _) async {
+        await db.execute(_variantsDdl);
         await db.execute('''
           CREATE TABLE prices(
             store TEXT NOT NULL,
@@ -39,6 +47,8 @@ class PriceDb {
             price REAL NOT NULL,
             pack_grams INTEGER NOT NULL,
             title TEXT,
+            brand TEXT,
+            image_url TEXT,
             url TEXT,
             source TEXT NOT NULL,
             updated_at INTEGER,
@@ -57,6 +67,52 @@ class PriceDb {
       },
     );
     return PriceDb._(db);
+  }
+
+  /// All variants of a product (different brands/packages) found on the
+  /// store site.
+  static const _variantsDdl = '''
+    CREATE TABLE variants(
+      store TEXT NOT NULL,
+      city TEXT NOT NULL,
+      product_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      brand TEXT,
+      price REAL NOT NULL,
+      pack_grams INTEGER NOT NULL,
+      image_url TEXT,
+      url TEXT,
+      source TEXT NOT NULL,
+      updated_at INTEGER,
+      PRIMARY KEY(store, city, product_id, title)
+    )''';
+
+  /// Replaces a product's variant list in the store with a fresh one.
+  Future<void> replaceVariants(
+      String store, String city, String productId, List<StorePrice> variants) async {
+    await _db.transaction((txn) async {
+      await txn.delete('variants',
+          where: 'store = ? AND city = ? AND product_id = ?',
+          whereArgs: [store, city, productId]);
+      for (final v in variants) {
+        final row = v.toRow()..['title'] = v.title ?? v.productId;
+        await txn.insert('variants', row, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    });
+  }
+
+  /// Variants of a product in the store: from the site, otherwise from the
+  /// starter brand database. Sorted by price per kg.
+  Future<List<StorePrice>> variants(Shop shop, City city, String productId) async {
+    final rows = await _db.query('variants',
+        where: 'store = ? AND city = ? AND product_id = ?',
+        whereArgs: [shop.name, city.id, productId]);
+    final product = kProductById[productId];
+    if (rows.isEmpty) {
+      return product == null ? const [] : seedVariants(product, shop, city);
+    }
+    return rows.map(StorePrice.fromRow).toList()
+      ..sort((a, b) => a.pricePerKg.compareTo(b.pricePerKg));
   }
 
   /// Full price table for a city: DB data takes priority, the rest comes

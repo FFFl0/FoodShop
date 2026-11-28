@@ -1,5 +1,6 @@
 import '../models/product.dart';
 import '../models/store.dart';
+import 'brands.dart';
 
 const List<City> kCities = [
   City('msk', 'Москва', 55.7558, 37.6173, 1.00),
@@ -22,23 +23,38 @@ const List<City> kCities = [
 City cityById(String id) =>
     kCities.firstWhere((c) => c.id == id, orElse: () => kCities.first);
 
-/// Price from the starter database: average price × store price level ×
-/// regional index × a small stable per-product spread (±6%), so stores
-/// differ realistically from one another.
-StorePrice seedPrice(Product p, Shop shop, City city) {
-  final h = _stableHash('${p.id}/${shop.name}');
-  final jitter = 0.94 + (h % 1000) / 1000 * 0.12;
-  final price = p.basePrice * shop.seedMultiplier * city.priceIndex * jitter;
-  return StorePrice(
-    productId: p.id,
-    store: shop.name,
-    city: city.id,
-    price: (price * 10).roundToDouble() / 10 - 0.01,
-    packGrams: p.packGrams,
-    source: PriceSource.seed,
-    title: p.name,
-  );
+/// Price variants from the starter database for each brand: average
+/// price × brand level × store price level × regional index × a small
+/// stable spread (±6%), so stores and brands differ realistically.
+/// Loose goods get a single brandless variant.
+List<StorePrice> seedVariants(Product p, Shop shop, City city) {
+  final brands = kProductBrands[p.id];
+  StorePrice make(String? brand, double mult) {
+    final h = _stableHash('${p.id}/${shop.name}/${brand ?? ''}');
+    final jitter = 0.94 + (h % 1000) / 1000 * 0.12;
+    final price = p.basePrice * mult * shop.seedMultiplier * city.priceIndex * jitter;
+    return StorePrice(
+      productId: p.id,
+      store: shop.name,
+      city: city.id,
+      price: (price * 10).roundToDouble() / 10 - 0.01,
+      packGrams: p.packGrams,
+      source: PriceSource.seed,
+      brand: brand,
+      title: brand == null ? p.name : '${p.name} «$brand», ${p.packLabel}',
+    );
+  }
+
+  if (brands == null || brands.isEmpty) return [make(null, 1.0)];
+  return [
+    make(shop.ownLabel, kOwnLabelMultiplier),
+    for (var i = 0; i < brands.length; i++)
+      make(brands[i], kBrandMultipliers[i.clamp(0, kBrandMultipliers.length - 1)]),
+  ]..sort((a, b) => a.pricePerKg.compareTo(b.pricePerKg));
 }
+
+/// Price from the starter database for the cart — the cheapest variant per kg.
+StorePrice seedPrice(Product p, Shop shop, City city) => seedVariants(p, shop, city).first;
 
 int _stableHash(String s) {
   var h = 0x811c9dc5;

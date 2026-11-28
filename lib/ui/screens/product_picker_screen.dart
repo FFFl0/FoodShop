@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/catalog.dart';
 import '../../models/product.dart';
+import '../widgets/product_image.dart';
 
 /// Multi-select from the product catalog with search.
 class ProductPickerScreen extends StatefulWidget {
@@ -61,6 +62,7 @@ class _ProductPickerScreenState extends State<ProductPickerScreen> {
               ),
               for (final p in visible.where((p) => p.category == cat))
                 CheckboxListTile(
+                  secondary: ProductImage(productId: p.id, size: 40),
                   value: _sel.contains(p.id),
                   title: Text(p.name),
                   subtitle: widget.disabled.contains(p.id)

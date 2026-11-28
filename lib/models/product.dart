@@ -90,6 +90,12 @@ class StorePrice {
 
   /// Product name in the store.
   final String? title;
+
+  /// Brand (manufacturer or store label).
+  final String? brand;
+
+  /// Product photo (URL from the store's site).
+  final String? imageUrl;
   final String? url;
   final PriceSource source;
   final DateTime? updatedAt;
@@ -102,11 +108,27 @@ class StorePrice {
     required this.packGrams,
     required this.source,
     this.title,
+    this.brand,
+    this.imageUrl,
     this.url,
     this.updatedAt,
   });
 
   double get pricePerKg => price / packGrams * 1000;
+
+  StorePrice copyWith({PriceSource? source, String? brand, String? imageUrl}) => StorePrice(
+        productId: productId,
+        store: store,
+        city: city,
+        price: price,
+        packGrams: packGrams,
+        source: source ?? this.source,
+        title: title,
+        brand: brand ?? this.brand,
+        imageUrl: imageUrl ?? this.imageUrl,
+        url: url,
+        updatedAt: updatedAt,
+      );
 
   Map<String, Object?> toRow() => {
         'store': store,
@@ -115,6 +137,8 @@ class StorePrice {
         'price': price,
         'pack_grams': packGrams,
         'title': title,
+        'brand': brand,
+        'image_url': imageUrl,
         'url': url,
         'source': source.name,
         'updated_at': updatedAt?.millisecondsSinceEpoch,
@@ -127,6 +151,8 @@ class StorePrice {
         price: (r['price'] as num).toDouble(),
         packGrams: (r['pack_grams'] as num).toInt(),
         title: r['title'] as String?,
+        brand: r['brand'] as String?,
+        imageUrl: r['image_url'] as String?,
         url: r['url'] as String?,
         source: PriceSource.values.firstWhere(
           (s) => s.name == r['source'],

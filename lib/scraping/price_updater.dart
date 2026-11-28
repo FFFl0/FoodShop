@@ -3,7 +3,7 @@ import 'package:http/http.dart' as http;
 import '../data/catalog.dart';
 import '../data/price_db.dart';
 import '../models/store.dart';
-import 'common.dart' show pickBest;
+import 'common.dart' show matchingVariants;
 import 'scrapers.dart';
 
 class ShopUpdateResult {
@@ -51,9 +51,12 @@ class PriceUpdater {
         onProgress?.call(shop, i, total);
         try {
           final items = await scraper.search(p.query);
-          final best = pickBest(p, items, shop, city);
-          if (best != null) {
-            await db.upsertPrice(best);
+          final variants = matchingVariants(p, items, shop, city);
+          if (variants.isNotEmpty) {
+            // The cheapest per kg goes into the cart; the full brand list is
+            // shown in the product card.
+            await db.upsertPrice(variants.first);
+            await db.replaceVariants(shop.name, city.id, p.id, variants);
             found++;
           }
           consecutiveErrors = 0;

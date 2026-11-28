@@ -112,7 +112,7 @@ class SettingsScreen extends StatelessWidget {
           AboutListTile(
             icon: const Icon(Icons.info_outline),
             applicationName: 'Корзинка',
-            applicationVersion: '1.0.0',
+            applicationVersion: '1.1.0',
             aboutBoxChildren: [
               Text('В базе ${kProducts.length} продуктов и ${kRecipes.length} рецептов.\n\n'
                   'Цены загружаются с сайтов магазинов «Пятёрочка», «Магнит», «Перекрёсток», '
